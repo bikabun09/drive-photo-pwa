@@ -256,3 +256,79 @@ export async function trashDriveFile(accessToken: string, fileId: string): Promi
     body: JSON.stringify({ trashed: true }),
   });
 }
+
+const MULTIPART_LIMIT_BYTES = 5 * 1024 * 1024;
+
+export async function uploadPhotoFast(
+  accessToken: string,
+  folderId: string,
+  file: File,
+  targetName: string,
+  takenAt: Date,
+  fileHash: string,
+  onProgress?: (pct: number) => void
+): Promise<DrivePhotoItem> {
+  if (file.size > MULTIPART_LIMIT_BYTES) {
+    return uploadPhotoResumable(accessToken, folderId, file, targetName, takenAt, fileHash, onProgress);
+  }
+
+  const mimeType = file.type || 'application/octet-stream';
+  const takenAtIso = takenAt.toISOString();
+  const metadata = {
+    name: targetName,
+    parents: [folderId],
+    modifiedTime: takenAtIso,
+    createdTime: takenAtIso,
+    appProperties: {
+      takenAt: takenAtIso,
+      fileHash,
+      source: 'iphonedrive-pwa',
+    },
+  };
+
+  const fields =
+    'id,name,mimeType,size,createdTime,modifiedTime,thumbnailLink,webViewLink,imageMediaMetadata(time,width,height),appProperties';
+
+  const boundary = `iphonedrive_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  const metaPart =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: ${mimeType}\r\n\r\n`;
+  const endPart = `\r\n--${boundary}--`;
+  const body = new Blob([metaPart, file, endPart], {
+    type: `multipart/related; boundary=${boundary}`,
+  });
+
+  const rawUploaded = await new Promise<RawDriveFile>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(
+      'POST',
+      `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=${encodeURIComponent(fields)}`
+    );
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+    xhr.setRequestHeader('Content-Type', `multipart/related; boundary=${boundary}`);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && onProgress) {
+        onProgress(Math.round((ev.loaded / ev.total) * 100));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as RawDriveFile);
+        } catch {
+          reject(new Error('レスポンスの解析に失敗しました'));
+        }
+      } else {
+        reject(new Error(`アップロード失敗 (${xhr.status}): ${xhr.responseText.slice(0, 200)}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('ネットワークエラーでアップロードが中断されました'));
+    xhr.send(body);
+  });
+
+  return toDrivePhotoItem(rawUploaded);
+}

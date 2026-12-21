@@ -19,7 +19,7 @@ import {
   ensureFolder,
   listFolderMedia,
   trashDriveFile,
-  uploadPhotoResumable,
+  uploadPhotoFast,
 } from './lib/driveApi';
 import { buildDatedFilename, computeFileHash, extractTakenAt } from './lib/photoMeta';
 import { PhotoTile } from './components/PhotoTile';
@@ -178,7 +178,10 @@ export default function App() {
     const existingNames = new Set(photos.map((p) => p.name));
     const newlyUploaded: DrivePhotoItem[] = [];
 
-    for (const task of initialTasks) {
+    const CONCURRENCY = 3;
+    let cursor = 0;
+
+    const processTask = async (task: UploadTask) => {
       try {
         updateTask(task.id, { status: 'reading' });
         const [{ date: takenAt, source }, fileHash] = await Promise.all([
@@ -194,11 +197,15 @@ export default function App() {
             progress: 100,
             message: 'すでに iPhonedrive に保存済み',
           });
-          continue;
+          return;
         }
 
+        // Reserve immediately so concurrent tasks with the same photo skip cleanly
+        existingHashes.add(fileHash);
+        existingNames.add(targetName);
+
         updateTask(task.id, { status: 'uploading', progress: 0 });
-        const uploaded = await uploadPhotoResumable(
+        const uploaded = await uploadPhotoFast(
           accessToken,
           folderId,
           task.file,
@@ -208,8 +215,6 @@ export default function App() {
           (pct) => updateTask(task.id, { progress: pct })
         );
 
-        existingHashes.add(fileHash);
-        existingNames.add(targetName);
         newlyUploaded.push(uploaded);
 
         const sourceLabel = source === 'exif' ? 'EXIF撮影日' : 'ファイル日時';
@@ -224,7 +229,15 @@ export default function App() {
           message: err instanceof Error ? err.message : 'アップロード失敗',
         });
       }
-    }
+    };
+
+    const workers = Array.from({ length: Math.min(CONCURRENCY, initialTasks.length) }, async () => {
+      while (cursor < initialTasks.length) {
+        const current = initialTasks[cursor++];
+        await processTask(current);
+      }
+    });
+    await Promise.all(workers);
 
     if (newlyUploaded.length > 0) {
       setPhotos((prev) => [...newlyUploaded, ...prev]);
