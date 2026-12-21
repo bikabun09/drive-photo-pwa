@@ -42,7 +42,10 @@ export async function extractTakenAt(
   file: File
 ): Promise<{ date: Date; source: 'exif' | 'lastModified' }> {
   try {
-    const parsed = await exifr.parse(file, ['DateTimeOriginal', 'CreateDate', 'ModifyDate']);
+    const parsed = await Promise.race([
+      exifr.parse(file, ['DateTimeOriginal', 'CreateDate', 'ModifyDate']),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+    ]);
     const candidate = parsed?.DateTimeOriginal ?? parsed?.CreateDate ?? parsed?.ModifyDate;
     if (candidate instanceof Date && !Number.isNaN(candidate.getTime())) {
       return { date: candidate, source: 'exif' };

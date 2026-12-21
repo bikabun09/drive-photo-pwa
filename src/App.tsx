@@ -160,7 +160,6 @@ export default function App() {
     if (!fileList || fileList.length === 0 || !accessToken || !folderId) return;
 
     const files = Array.from(fileList);
-    e.target.value = '';
 
     const initialTasks: UploadTask[] = files.map((file, idx) => ({
       id: `${Date.now()}-${idx}-${file.name}`,
@@ -229,6 +228,9 @@ export default function App() {
 
     if (newlyUploaded.length > 0) {
       setPhotos((prev) => [...newlyUploaded, ...prev]);
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
     }
     setIsUploading(false);
   };
@@ -404,22 +406,24 @@ export default function App() {
       {accessToken && folderId && (
         <>
           <input
+            id="photo-file-input"
             ref={fileInputRef}
             type="file"
             accept="image/*,video/*"
             multiple
-            hidden
+            disabled={isUploading}
+            className="sr-only-input"
             onChange={handleFilesSelected}
           />
-          <button
-            type="button"
-            className="fab-upload"
-            disabled={isUploading}
-            onClick={() => fileInputRef.current?.click()}
+          <label
+            htmlFor="photo-file-input"
+            className={`fab-upload${isUploading ? ' disabled' : ''}`}
+            role="button"
+            aria-disabled={isUploading}
           >
             <CloudUpload size={20} />
             {isUploading ? 'コピー中...' : '写真をコピー'}
-          </button>
+          </label>
         </>
       )}
 
