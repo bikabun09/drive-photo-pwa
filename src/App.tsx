@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
+  CheckCircle2,
   CloudUpload,
   FolderOpen,
+  LayoutGrid,
+  List,
   LogIn,
   LogOut,
   RefreshCw,
+  Search,
   Settings,
 } from 'lucide-react';
 import type { DrivePhotoItem, UploadTask } from './types';
@@ -28,6 +32,38 @@ import { UploadDrawer } from './components/UploadDrawer';
 
 const CLIENT_ID_KEY = 'iphonedrive_google_client_id';
 const FOLDER_NAME_KEY = 'iphonedrive_folder_name';
+const LAST_BATCH_KEY = 'iphonedrive_last_batch';
+
+interface LastBatchSummary {
+  finishedAt: string;
+  added: number;
+  skipped: number;
+  errors: number;
+  minDate?: string;
+  maxDate?: string;
+}
+
+const formatShortDateTime = (d: Date) =>
+  new Intl.DateTimeFormat('ja-JP', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+
+const formatShortDate = (d: Date) =>
+  new Intl.DateTimeFormat('ja-JP', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+
+const formatBytes = (bytes: number) => {
+  if (!bytes) return '-';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
 
 const DEFAULT_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string) || '82950312446-lht2037v16dvmet4tjc6lmubv34h5qa1.apps.googleusercontent.com';
 const DEFAULT_FOLDER_NAME = (import.meta.env.VITE_DRIVE_FOLDER_NAME as string) || 'iPhonedrive';
@@ -50,6 +86,16 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [lastBatch, setLastBatch] = useState<LastBatchSummary | null>(() => {
+    try {
+      const raw = localStorage.getItem(LAST_BATCH_KEY);
+      return raw ? (JSON.parse(raw) as LastBatchSummary) : null;
+    } catch {
+      return null;
+    }
+  });
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
@@ -97,10 +143,29 @@ export default function App() {
     return copy;
   }, [photos, sortOrder]);
 
+  const latestTakenAt = useMemo(() => {
+    if (photos.length === 0) return null;
+    let maxMs = photos[0].takenAt.getTime();
+    for (const p of photos) {
+      const ms = p.takenAt.getTime();
+      if (ms > maxMs) maxMs = ms;
+    }
+    return new Date(maxMs);
+  }, [photos]);
+
+  const filteredPhotos = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return sortedPhotos;
+    return sortedPhotos.filter((p) => {
+      const dateStr = formatShortDateTime(p.takenAt).toLowerCase();
+      return p.name.toLowerCase().includes(q) || dateStr.includes(q);
+    });
+  }, [sortedPhotos, searchQuery]);
+
   const groupedByMonth = useMemo(() => {
     const groups: Array<{ key: string; label: string; items: DrivePhotoItem[] }> = [];
     const map = new Map<string, DrivePhotoItem[]>();
-    for (const item of sortedPhotos) {
+    for (const item of filteredPhotos) {
       const y = item.takenAt.getFullYear();
       const m = item.takenAt.getMonth() + 1;
       const key = `${y}-${String(m).padStart(2, '0')}`;
@@ -114,7 +179,7 @@ export default function App() {
       }
     }
     return groups;
-  }, [sortedPhotos]);
+  }, [filteredPhotos]);
 
   const handleSignIn = async () => {
     const trimmedId = clientId.trim();
@@ -239,6 +304,33 @@ export default function App() {
     });
     await Promise.all(workers);
 
+    const batchTimes = initialTasks
+      .map((t) => t.takenAt?.getTime())
+      .filter((ms): ms is number => typeof ms === 'number');
+    let addedCount = 0;
+    let skippedCount = 0;
+    let errorCount = 0;
+    setUploadTasks((latest) => {
+      addedCount = latest.filter((t) => t.status === 'done').length;
+      skippedCount = latest.filter((t) => t.status === 'skipped').length;
+      errorCount = latest.filter((t) => t.status === 'error').length;
+      const summary: LastBatchSummary = {
+        finishedAt: formatShortDateTime(new Date()),
+        added: addedCount,
+        skipped: skippedCount,
+        errors: errorCount,
+        minDate: batchTimes.length ? formatShortDate(new Date(Math.min(...batchTimes))) : undefined,
+        maxDate: batchTimes.length ? formatShortDate(new Date(Math.max(...batchTimes))) : undefined,
+      };
+      setLastBatch(summary);
+      try {
+        localStorage.setItem(LAST_BATCH_KEY, JSON.stringify(summary));
+      } catch {
+        // ignore
+      }
+      return latest;
+    });
+
     if (newlyUploaded.length > 0) {
       setPhotos((prev) => [...newlyUploaded, ...prev]);
     }
@@ -270,6 +362,14 @@ export default function App() {
         <div className="header-actions">
           {accessToken && (
             <>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setViewMode((v) => (v === 'grid' ? 'list' : 'grid'))}
+                title={viewMode === 'grid' ? 'リスト表示に切替（ファイル名確認）' : 'グリッド表示に切替'}
+              >
+                {viewMode === 'grid' ? <List size={17} /> : <LayoutGrid size={17} />}
+              </button>
               <button
                 type="button"
                 className="icon-btn"
@@ -372,22 +472,62 @@ export default function App() {
 
         {accessToken && (
           <>
-            <div className="status-bar">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <FolderOpen size={15} />
-                Googleドライブ / <strong>{folderName}</strong>
-              </span>
-              <span>
-                並び順: <strong>{sortOrder === 'desc' ? '撮影日（新しい順）' : '撮影日（古い順）'}</strong>
-              </span>
+            <div className="backup-summary">
+              <div className="backup-summary-row">
+                <div className="backup-highlight">
+                  <span className="backup-label">最終撮影日時（これより新しい写真だけ選べばOK）</span>
+                  <strong className="backup-value">
+                    {latestTakenAt ? formatShortDateTime(latestTakenAt) : 'まだ写真がありません'}
+                  </strong>
+                </div>
+                <div className="backup-meta-right">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <FolderOpen size={14} />
+                    <strong>{folderName}</strong> ({photos.length}件)
+                  </span>
+                  <span>
+                    {sortOrder === 'desc' ? '新しい順' : '古い順'}
+                  </span>
+                </div>
+              </div>
+              {lastBatch && (
+                <div className="backup-last-batch">
+                  <CheckCircle2 size={14} className="text-green" />
+                  <span>
+                    直近の送信 ({lastBatch.finishedAt}): 追加 {lastBatch.added}件 / スキップ {lastBatch.skipped}件
+                    {lastBatch.errors ? ` / エラー ${lastBatch.errors}件` : ''}
+                    {lastBatch.minDate && lastBatch.maxDate
+                      ? `（${lastBatch.minDate === lastBatch.maxDate ? lastBatch.minDate : `${lastBatch.minDate}〜${lastBatch.maxDate}`}）`
+                      : ''}
+                  </span>
+                </div>
+              )}
+              {photos.length > 0 && (
+                <div className="search-row">
+                  <Search size={15} className="search-icon" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="ファイル名（IMG_1234など）や日付で送信済み確認..."
+                    className="search-input"
+                  />
+                </div>
+              )}
             </div>
 
             {loading && photos.length === 0 ? (
               <div className="empty-state">Googleドライブから写真を読み込み中...</div>
-            ) : sortedPhotos.length === 0 ? (
+            ) : filteredPhotos.length === 0 ? (
               <div className="empty-state">
-                <p>「{folderName}」フォルダにまだ写真がありません。</p>
-                <p>右下の「写真をコピー」からiPhoneの写真を選んでアップロードできます。</p>
+                {searchQuery.trim() ? (
+                  <p>「{searchQuery}」に一致する送信済みファイルはありません。</p>
+                ) : (
+                  <>
+                    <p>「{folderName}」フォルダにまだ写真がありません。</p>
+                    <p>右下の「写真をコピー」からiPhoneの写真を選んでアップロードできます。</p>
+                  </>
+                )}
               </div>
             ) : (
               groupedByMonth.map((group) => (
@@ -396,19 +536,44 @@ export default function App() {
                     <span>{group.label}</span>
                     <span className="month-count">{group.items.length}枚</span>
                   </h2>
-                  <div className="photo-grid">
-                    {group.items.map((item) => (
-                      <PhotoTile
-                        key={item.id}
-                        item={item}
-                        accessToken={accessToken}
-                        onSelect={(clicked) => {
-                          const idx = sortedPhotos.findIndex((p) => p.id === clicked.id);
-                          if (idx >= 0) setSelectedIndex(idx);
-                        }}
-                      />
-                    ))}
-                  </div>
+                  {viewMode === 'grid' ? (
+                    <div className="photo-grid">
+                      {group.items.map((item) => (
+                        <PhotoTile
+                          key={item.id}
+                          item={item}
+                          accessToken={accessToken}
+                          onSelect={(clicked) => {
+                            const idx = sortedPhotos.findIndex((p) => p.id === clicked.id);
+                            if (idx >= 0) setSelectedIndex(idx);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="photo-list">
+                      {group.items.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="photo-list-row"
+                          onClick={() => {
+                            const idx = sortedPhotos.findIndex((p) => p.id === item.id);
+                            if (idx >= 0) setSelectedIndex(idx);
+                          }}
+                        >
+                          <div className="photo-list-main">
+                            <span className="photo-list-name">{item.name}</span>
+                            <span className="photo-list-sub">
+                              {formatShortDateTime(item.takenAt)} ・ {formatBytes(item.size)}
+                              {item.fileHash ? ' ・ 重複判定済' : ''}
+                            </span>
+                          </div>
+                          <CheckCircle2 size={16} className="text-green" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </section>
               ))
             )}
