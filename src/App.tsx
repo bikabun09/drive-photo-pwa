@@ -29,7 +29,7 @@ import { UploadDrawer } from './components/UploadDrawer';
 const CLIENT_ID_KEY = 'iphonedrive_google_client_id';
 const FOLDER_NAME_KEY = 'iphonedrive_folder_name';
 
-const DEFAULT_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string) || '';
+const DEFAULT_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string) || '82950312446-lht2037v16dvmet4tjc6lmubv34h5qa1.apps.googleusercontent.com';
 const DEFAULT_FOLDER_NAME = (import.meta.env.VITE_DRIVE_FOLDER_NAME as string) || 'iPhonedrive';
 const DRIVE_SCOPE =
   (import.meta.env.VITE_GOOGLE_DRIVE_SCOPE as string) ||
