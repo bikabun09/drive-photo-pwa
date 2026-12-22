@@ -21,7 +21,7 @@ import {
 } from './lib/googleAuth';
 import {
   ensureFolder,
-  listFolderMedia,
+  listFolderMediaRecursive,
   trashDriveFile,
   uploadPhotoFast,
 } from './lib/driveApi';
@@ -88,6 +88,7 @@ export default function App() {
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [searchQuery, setSearchQuery] = useState('');
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'video'>('all');
   const [lastBatch, setLastBatch] = useState<LastBatchSummary | null>(() => {
     try {
       const raw = localStorage.getItem(LAST_BATCH_KEY);
@@ -109,7 +110,7 @@ export default function App() {
       try {
         const folder = await ensureFolder(token, folderName.trim() || 'iPhonedrive');
         setFolderId(folder.id);
-        const media = await listFolderMedia(token, folder.id);
+        const media = await listFolderMediaRecursive(token, folder.id);
         setPhotos(media);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Googleドライブの読み込みに失敗しました';
@@ -153,14 +154,27 @@ export default function App() {
     return new Date(maxMs);
   }, [photos]);
 
+  const isVideoItem = (p: DrivePhotoItem) =>
+    p.mimeType.startsWith('video/') || /\.(mov|mp4|m4v|avi|3gp)$/i.test(p.name);
+
+  const mediaCounts = useMemo(() => {
+    let videos = 0;
+    for (const p of sortedPhotos) {
+      if (isVideoItem(p)) videos++;
+    }
+    return { all: sortedPhotos.length, image: sortedPhotos.length - videos, video: videos };
+  }, [sortedPhotos]);
+
   const filteredPhotos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return sortedPhotos;
     return sortedPhotos.filter((p) => {
+      if (mediaFilter === 'video' && !isVideoItem(p)) return false;
+      if (mediaFilter === 'image' && isVideoItem(p)) return false;
+      if (!q) return true;
       const dateStr = formatShortDateTime(p.takenAt).toLowerCase();
       return p.name.toLowerCase().includes(q) || dateStr.includes(q);
     });
-  }, [sortedPhotos, searchQuery]);
+  }, [sortedPhotos, searchQuery, mediaFilter]);
 
   const groupedByMonth = useMemo(() => {
     const groups: Array<{ key: string; label: string; items: DrivePhotoItem[] }> = [];
@@ -503,16 +517,38 @@ export default function App() {
                 </div>
               )}
               {photos.length > 0 && (
-                <div className="search-row">
-                  <Search size={15} className="search-icon" />
-                  <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="ファイル名（IMG_1234など）や日付で送信済み確認..."
-                    className="search-input"
-                  />
-                </div>
+                <>
+                  <div className="filter-chips" role="tablist" aria-label="ファイル種類フィルター">
+                    {(
+                      [
+                        ['all', `すべて (${mediaCounts.all})`],
+                        ['image', `写真 (${mediaCounts.image})`],
+                        ['video', `動画 (${mediaCounts.video})`],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={mediaFilter === key}
+                        className={`filter-chip${mediaFilter === key ? ' active' : ''}`}
+                        onClick={() => setMediaFilter(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="search-row">
+                    <Search size={15} className="search-icon" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="ファイル名（IMG_1234など）や日付で送信済み確認..."
+                      className="search-input"
+                    />
+                  </div>
+                </>
               )}
             </div>
 

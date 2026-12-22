@@ -332,3 +332,42 @@ export async function uploadPhotoFast(
 
   return toDrivePhotoItem(rawUploaded);
 }
+
+export async function listFolderMediaRecursive(
+  accessToken: string,
+  folderId: string
+): Promise<DrivePhotoItem[]> {
+  const folderIds = [folderId];
+  try {
+    const subParams = new URLSearchParams({
+      q: `'${folderId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+      fields: 'files(id,name)',
+      pageSize: '50',
+      spaces: 'drive',
+    });
+    const subData = await driveFetch<{ files?: Array<{ id: string; name: string }> }>(
+      `${DRIVE_API}/files?${subParams.toString()}`,
+      accessToken
+    );
+    if (subData.files) {
+      for (const sf of subData.files) {
+        folderIds.push(sf.id);
+      }
+    }
+  } catch {
+    // Fallback to root folder only if subfolder lookup fails
+  }
+
+  const all = await Promise.all(folderIds.map((fid) => listFolderMedia(accessToken, fid)));
+  const seen = new Set<string>();
+  const merged: DrivePhotoItem[] = [];
+  for (const list of all) {
+    for (const item of list) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+  }
+  return merged;
+}
